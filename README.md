@@ -1,44 +1,67 @@
 # Qt UDP Frame Reassembler
 
-A reusable Qt 5/6 and C++17 component for rebuilding application-level messages that are split across multiple UDP datagrams.
+![Qt UDP Frame Reassembler social preview](docs/assets/social-preview.png)
 
-It handles out-of-order fragments, interleaved batches, duplicate packets, incomplete-message timeouts, missing batch IDs, integrity validation, and 8-bit sequence wrap-around. The repository includes a Qt Widgets demo that sends real UDP traffic to localhost and lets each behavior be reproduced with one click.
+A reusable Qt 5/6 and C++17 component for reconstructing application-level messages that have been split across multiple UDP datagrams.
 
-> This public project uses a generic demo packet format. It contains no private FPGA protocol, production addresses, packet identifiers, calibration values, or company-specific logic.
+It supports out-of-order delivery, interleaved batches, duplicate suppression, timeout cleanup, missing-batch detection, CRC32 validation, and unsigned 8-bit batch wrap-around. The repository also includes a Qt Widgets simulator that sends real UDP traffic over localhost so each edge case can be reproduced with one click.
 
-## Why this exists
+> This public project uses a generic demonstration packet format. It contains no private FPGA protocol, production address, packet identifier, calibration value, or company-specific logic.
 
-Large FPGA, embedded, telemetry, and data-acquisition payloads are often divided into multiple application packets before being sent over UDP. UDP itself does not reconstruct that application-level message, and packets may arrive out of order, be duplicated, be delayed, or never arrive.
+## What problem does it solve?
 
-This component keeps independent assemblies for each stream and batch, validates every fragment, joins payloads in fragment-index order, verifies the final size and CRC32, and publishes only forward-moving completed batches.
+Large FPGA, embedded, telemetry, and data-acquisition payloads are often split into smaller application packets before being sent over UDP. UDP delivers individual datagrams, but it does not rebuild the original application-level message.
 
-## Features
+Packets may arrive:
+
+- in the wrong order
+- mixed with fragments from another batch
+- more than once
+- after a long delay
+- or not at all
+
+`FrameReassembler` keeps independent assemblies for every stream and batch, validates each fragment, restores payload order, verifies the completed message, and emits only forward-moving completed batches.
+
+## Key features
+
+### Reassembly and ordering
 
 - Out-of-order UDP fragment reassembly
 - Multiple interleaved batches without cross-contamination
+- Independent stream IDs
+- Correct unsigned 8-bit wrap-around (`254 → 255 → 0 → 1`)
+- Missing batch detection
+- Late or old completed-batch suppression
+
+### Validation and reliability
+
 - Identical duplicate-fragment suppression
 - Conflicting duplicate and metadata detection
+- Final message-length validation
+- CRC32 integrity validation
 - Per-assembly timeout cleanup
 - Configurable active-assembly and message-size limits
-- Final message length and CRC32 validation
-- Missing batch detection
-- Late/old completed-batch suppression
-- Correct unsigned 8-bit wrap-around (`254 → 255 → 0 → 1`)
-- Independent stream IDs
+
+### Qt integration
+
 - Qt signals for completed messages, missing batches, events, and statistics
 - Qt Widgets UDP simulator and monitoring dashboard
+- Real localhost traffic through `QUdpSocket`
 - Qt Test coverage for core edge cases
+- Qt 5 and Qt 6 compatibility
 
 ## Demo scenarios
 
-The included application can send these scenarios through a real localhost `QUdpSocket`:
+The included application can reproduce these cases through a real localhost UDP path:
 
 1. Ordered fragments
-2. Reversed/out-of-order fragments
+2. Reversed or out-of-order fragments
 3. An identical duplicate fragment
 4. Two interleaved batches
 5. A skipped batch ID
 6. An incomplete batch that expires
+
+This makes the project useful both as a reusable component and as a visual diagnostic tool for packet-ordering problems.
 
 ## Architecture
 
@@ -61,28 +84,6 @@ FrameReassembler
        messageReady(...)
 ```
 
-## Build
-
-Requirements:
-
-- CMake 3.21+
-- C++17 compiler
-- Qt 6 or Qt 5 with Core, Network, Widgets, and Test modules
-
-```bash
-cmake -S . -B build
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-```
-
-Run the demo:
-
-```bash
-./build/frame_reassembler_demo
-```
-
-On a multi-config Windows generator, the executable is normally under `build/Release/`.
-
 ## Minimal integration
 
 ```cpp
@@ -97,7 +98,7 @@ connect(&reassembler,
             // Consume the fully reconstructed message.
         });
 
-// Call this for each UDP datagram received by QUdpSocket.
+// Call this for every UDP datagram received by QUdpSocket.
 reassembler.feedDatagram(datagram);
 ```
 
@@ -111,7 +112,7 @@ connect(cleanupTimer, &QTimer::timeout, &reassembler, [&reassembler]() {
 
 ## Generic packet format
 
-The demo protocol uses a 20-byte header containing:
+The demonstration protocol uses a 20-byte header containing:
 
 - protocol magic and version
 - stream ID and 8-bit batch ID
@@ -124,9 +125,9 @@ See [docs/PROTOCOL.md](docs/PROTOCOL.md) for the exact byte layout.
 
 ## Reassembly policy
 
-The first completed batch for a stream becomes its synchronization point. Newer completed batches are delivered in unsigned 8-bit sequence order. Missing batch IDs are reported, while late batches are dropped so downstream displays and processors never move backwards.
+The first completed batch for a stream becomes its synchronization point. Newer completed batches are delivered in unsigned 8-bit sequence order. Missing batch IDs are reported, while late completed batches are dropped so downstream displays and processors do not move backward.
 
-This policy is useful for live acquisition where the newest complete frame matters more than waiting indefinitely for an older incomplete frame.
+This behavior is especially useful in live acquisition systems where the newest complete frame matters more than waiting indefinitely for an older incomplete frame.
 
 ## Limits and safety
 
@@ -135,16 +136,38 @@ The defaults are intentionally bounded:
 - 2-second incomplete-assembly timeout
 - 64 active assemblies
 - 4 MiB maximum reconstructed message
-- 255 fragments per message, imposed by the demo header
+- 255 fragments per message, imposed by the demonstration header
 
 All limits are configurable through `FrameReassembler::Limits`.
+
+## Build and test
+
+### Requirements
+
+- CMake 3.21 or newer
+- A C++17-compatible compiler
+- Qt 6 or Qt 5 with Core, Network, Widgets, and Test modules
+
+```bash
+cmake -S . -B build
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+Run the demo:
+
+```bash
+./build/frame_reassembler_demo
+```
+
+On a multi-config Windows generator, the executable is normally located under `build/Release/`.
 
 ## Use cases
 
 - FPGA and embedded-device data acquisition
 - Industrial UDP telemetry
 - Real-time sensor frames
-- Qt network applications
+- Qt networking applications
 - Packet-loss and ordering diagnostics
 - Custom application protocols built on UDP
 
